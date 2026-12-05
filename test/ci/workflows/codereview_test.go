@@ -107,8 +107,10 @@ func TestNoReviewPathsNeverExemptAWorkflow(t *testing.T) {
 			"_pulls_1":                        livePR(head, c.author, c.repo),
 			"_pulls_1_reviews":                `[]`,
 		}
+		// v5.14.7: a workflow file matches REVIEWED_PATHS, so it is never a
+		// no-code change; off a row PR it is not reviewed, and fails.
 		code, out := runGateWith(t, head, fix, "HEAD_REF=feature/x")
-		if code == 0 || !strings.Contains(out, "fork or an untrusted author") {
+		if code == 0 || !strings.Contains(out, "a workflow, release or excluded file is reviewed like code") {
 			t.Errorf("%s: a workflow change with no review passes the gate: exit %d\n%s", c.name, code, out)
 		}
 	}
@@ -185,13 +187,15 @@ func TestScopeSkipNeverSuppressesAWorkflowReview(t *testing.T) {
 		"_compare_" + base + "..." + head: `{"files":[{"filename":".github/workflows/ci.yml"},{"filename":"docs/a.md"}]}`,
 		"_pulls_1_reviews":                `[]`,
 	}
+	// v5.14.7: a workflow file matches REVIEWED_PATHS, so a workflow change
+	// is never no-code, even a trusted author's: it is reviewed like code.
 	code, out := runGateWith(t, head, fix, "HEAD_REF=feature/x")
-	if code != 0 || !strings.Contains(out, "no code changed") {
-		t.Errorf("the gate fails a trusted change with no code (scope skip=%s): exit %d\n%s", skip, code, out)
+	if code == 0 || !strings.Contains(out, "a workflow, release or excluded file is reviewed like code") {
+		t.Errorf("the gate passes a trusted workflow change with no review (scope skip=%s): exit %d\n%s", skip, code, out)
 	}
 	fix["_pulls_1"] = livePR(head, "outsider", "o/r")
 	code, out = runGateWith(t, head, fix, "HEAD_REF=feature/x", "SCOPE_SKIP="+skip)
-	if code == 0 || !strings.Contains(out, "must approve") {
+	if code == 0 || !strings.Contains(out, "a workflow, release or excluded file is reviewed like code") {
 		t.Errorf("the gate passes an outside author's workflow change with no review (scope skip=%s): exit %d\n%s", skip, code, out)
 	}
 	delete(fix, "_pulls_1")
@@ -359,29 +363,35 @@ func TestGateRefusesARetargetedPullRequest(t *testing.T) {
 	}
 }
 
-// gateVerdict runs the gate's verdict jq program on reviews.
+// gateVerdict runs the gate's approval_of (v5.16.0, owner ruling 590) on
+// reviews of head abc in a PR by go-luks2-agent[bot], with REVIEWER codex
+// and no other allowlisted login, and returns the state it decides.
 func gateVerdict(t *testing.T, reviews string) string {
 	t.Helper()
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("jq not installed")
 	}
-	m := regexp.MustCompile(`(?s)verdict=\$\(get_all "/pulls/\$PR_NUM/reviews\?" \| jq -r --arg u "\$REVIEWER" --arg s "\$EVENT_SHA" '(.*?)'\)`).
-		FindStringSubmatch(gateStep(t))
-	if m == nil {
-		t.Fatalf("gate: no verdict jq program")
+	fn := regexp.MustCompile(`(?ms)^ +approval_of\(\) \{.*?^ +\}$`).FindString(gateStep(t))
+	if fn == "" {
+		t.Fatalf("gate: no approval_of")
 	}
-	cmd := exec.Command("jq", "-r", "--arg", "u", "codex", "--arg", "s", "abc", m[1])
+	script := "set -euo pipefail\nfail() { echo \"fail: $*\" >&2; exit 3; }\n" + fn +
+		"\napproval_of \"$(cat)\" abc 'go-luks2-agent[bot]' | jq -r '.state'\n"
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(os.Environ(), "REVIEWER=codex", "REVIEW_APPROVERS=")
 	cmd.Stdin = strings.NewReader(reviews)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("jq: %v: %s", err, out)
+		t.Fatalf("approval_of: %v: %s", err, out)
 	}
 	return strings.TrimSpace(string(out))
 }
 
-// v5.12.18: codex's latest undismissed verdict on the head decides; a later
-// APPROVED stands over an earlier change request, and a later change
-// request over an earlier approval.
+// v5.16.0 (owner ruling 590): each allowlisted login's latest undismissed
+// decisive review stands, so codex's later change request stands over its
+// earlier approval, and its later APPROVED over its earlier change request
+// (v5.12.18's local rule, under which that change request stood, is
+// replaced by the template's).
 func TestGateKeepsAStandingChangeRequest(t *testing.T) {
 	rv := func(id int, state, at string, dismissed bool) string {
 		d := ""
@@ -393,7 +403,7 @@ func TestGateKeepsAStandingChangeRequest(t *testing.T) {
 	for _, c := range []struct {
 		name, reviews, want string
 	}{
-		{"approval after a change request", "[" + rv(1, "CHANGES_REQUESTED", "2026-11-16T01:00:00Z", false) + "," + rv(2, "APPROVED", "2026-11-16T02:00:00Z", false) + "]", "REQUEST_CHANGES"},
+		{"approval after a change request", "[" + rv(1, "CHANGES_REQUESTED", "2026-11-16T01:00:00Z", false) + "," + rv(2, "APPROVED", "2026-11-16T02:00:00Z", false) + "]", "APPROVED"},
 		{"change request after an approval", "[" + rv(1, "APPROVED", "2026-11-16T01:00:00Z", false) + "," + rv(2, "CHANGES_REQUESTED", "2026-11-16T02:00:00Z", false) + "]", "REQUEST_CHANGES"},
 		{"approval after a dismissed change request", "[" + rv(1, "CHANGES_REQUESTED", "2026-11-16T01:00:00Z", true) + "," + rv(2, "APPROVED", "2026-11-16T02:00:00Z", false) + "]", "APPROVED"},
 		{"approval alone", "[" + rv(2, "APPROVED", "2026-11-16T02:00:00Z", false) + "]", "APPROVED"},
@@ -640,7 +650,9 @@ func runGateWith(t *testing.T, head string, fix map[string]string, extra ...stri
 		"REPO_API=https://api.example/repos/o/r", "PR_NUM=1", "EVENT_SHA="+head,
 		"BASE_SHA="+base, "BASE_REF=main", "REVIEW_RESULT=skipped", "SCOPE_RESULT=success",
 		"NON_CODE_PATHS="+nonCode, "ROW_BRANCH="+row, "FIX_BRANCH="+fixBranch, "HEAD_REF=row/1-gate",
-		"TRUSTED_AUTHORS="+authors, "TRUSTED_PR="+trusted, "CODEX_ATTEMPT_JQ="+workflowEnvBlock(t, "CODEX_ATTEMPT_JQ"))
+		"TRUSTED_AUTHORS="+authors, "TRUSTED_PR="+trusted, "CODEX_ATTEMPT_JQ="+workflowEnvBlock(t, "CODEX_ATTEMPT_JQ"),
+		// v5.14.7: the paths that are never no-code, without which the gate fails.
+		"REVIEWED_PATHS="+workflowEnv(t, "REVIEWED_PATHS"), "CONFIG_ONLY_EXCLUDE="+workflowEnv(t, "CONFIG_ONLY_EXCLUDE"))
 	cmd.Env = append(cmd.Env, extra...)
 	out, _ := cmd.CombinedOutput()
 	return cmd.ProcessState.ExitCode(), string(out)
@@ -711,8 +723,8 @@ func reviewRuns(fix map[string]string, head string, runs [][3]string) {
 // is 10 minutes, since no wait is left to budget for.
 func TestGateNeverWaitsForATwinReview(t *testing.T) {
 	cr := codeReview(t)
-	if !strings.Contains(cr, "# code-review-template: v5.14.5 ") {
-		t.Errorf("%s: not template v5.14.5", codeReviewWorkflow)
+	if !strings.Contains(cr, "# code-review-template: v5.16.0 ") {
+		t.Errorf("%s: not template v5.16.0", codeReviewWorkflow)
 	}
 	gate := regexp.MustCompile(`(?ms)^  gate:\n.*?(?:^  [a-z]|\z)`).FindString(cr)
 	if gate == "" {

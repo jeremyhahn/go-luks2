@@ -1,5 +1,5 @@
 """code-review-v5142-tests.py -- the regression tests for code-review.yml
-v5.14.2 (handbook issue 161): every reader of review attempts knows the
+v5.14.2: every reader of review attempts knows the
 folded job, and the merge queue job reads re-reviews and carried approvals as
 the gates do.
 
@@ -161,7 +161,7 @@ def section_j():
         ("J8 a skipped guard (no review asked): none", body(folded("skipped")), "", "none"),
         ("J9 a review step that failed: failed", body(folded("failed")), "", "failed"),
         ("J10 a review step that was cancelled: failed", body(folded("cancelled")), "", "failed"),
-        # v5.14.3 (issue 172): a requested review cancelled before its guard
+        # v5.14.3: a requested review cancelled before its guard
         # started is a failed attempt (fail closed), dated by the job.
         ("J11 a job cancelled before it started (no guard): failed", body(folded("cancelled-queued")), "", "failed"),
         ("J11b ... cancelled after an approval posted before it: failed",
@@ -190,7 +190,7 @@ def section_j():
 
 # --- A --------------------------------------------------------------------
 
-READERS = re.compile(r"\n( *)# v5\.14\.2 \(issue 161, P1-a and P1-b\): THE ATTEMPT AND LINEAGE READERS,.*?\n\1lineage\(\) \{.*?\n\1\}\n", re.S)
+READERS = re.compile(r"\n( *)# v5\.14\.2 \(P1-a and P1-b\): THE ATTEMPT AND LINEAGE READERS,.*?\n\1lineage\(\) \{.*?\n\1\}\n", re.S)
 
 
 def readers(text):
@@ -204,7 +204,7 @@ def section_a():
     queue = JOBS.get("queue", "")
     hosted = step_script(gate, GATE)
     fold = step_script(codex, GATE)
-    q = step_script(queue, "Require a Codex approval of the queued PR's head")
+    q = step_script(queue, "Require an allowlisted approval of the queued PR's head")
     r = [readers(t) for t in (hosted, fold, q)]
     check(all(r) and r[0] == r[1] == r[2],
           "A1 the attempt and lineage readers are the same in the hosted gate, the folded gate step and the queue job",
@@ -212,7 +212,7 @@ def section_a():
     arm = 'lineage "$PR_NUM" "$BASE_REF" "$reviews" "$EVENT_SHA" "$latest"'
     for name, t in (("hosted gate", hosted), ("folded gate step", fold)):
         t = t or ""
-        a = re.search(r'\n *APPROVED\)\n(.*?)echo "\$REVIEWER approved \$EVENT_SHA\." ;;\n', t, re.S)
+        a = re.search(r'\n *APPROVED\)\n(.*?)echo "\$(?:REVIEWER|who) approved \$EVENT_SHA\." ;;\n', t, re.S)
         ok = a is not None and 'attempts "$PR_NUM" "$BASE_REF" "$EVENT_SHA"' in a.group(1) and arm in a.group(1)
         check(ok, f"A2 the {name} reads the attempts and the lineage on an approval")
     hand = "Re-run a newer twin's failed gate on this head"
@@ -263,8 +263,9 @@ def title(sha, pr=7, base="main"):
 
 def q_table(reviews, runs=None):
     """runs: {sha: [(run id, title, jobs body)]}."""
+    # v5.16.0: the queue job reads the PR's author (approval_of), so the PR names one.
     t = {"/pulls/7": [200, {"state": "open", "draft": False, "base": {"ref": "main"}, "head": {"sha": H},
-                            "labels": [{"name": "task:ready"}]}],
+                            "labels": [{"name": "task:ready"}], "user": {"login": "lane-author"}}],
          "/actions/runs/99": [200, {"workflow_id": 5}]}
     pages = [reviews[i:i + 100] for i in range(0, len(reviews), 100)] + [[]]
     for i, page in enumerate(pages, 1):
@@ -281,7 +282,7 @@ def q_table(reviews, runs=None):
 
 def q_run(table):
     queue = JOBS.get("queue", "")
-    script = step_script(queue, "Require a Codex approval of the queued PR's head")
+    script = step_script(queue, "Require an allowlisted approval of the queued PR's head")
     if script is None:
         return 99, "no queue step"
     with tempfile.TemporaryDirectory() as d:

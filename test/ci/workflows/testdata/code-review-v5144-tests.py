@@ -286,7 +286,7 @@ def section_r(src):
           f"R5 the latest verdict on the head dismissed at the limit: not reviewed again, no stop ({rc}, {o})")
 
     # owner_hold: needs-owner stays a hold and hands nothing on.
-    hold = once(r"\n(          owner_hold\(\) \{\n.*?\n          \}\n)", src, "owner_hold")
+    hold = once(r"\n(          owner_hold\(\) \{\n.*?\n          \}\n)", job(src, "review"), "the codex job's owner_hold")
     hold = "\n".join(l[10:] for l in hold.split("\n")) + "\n"
     for names, want_rc in ((["code-review", "needs-owner"], 1), (["code-review", "needs-coordinator"], 0),
                            (["do-not-finish"], 0)):
@@ -331,7 +331,7 @@ def section_d(src):
     for tool in ("jq", "bash", "grep", "python3"):
         if shutil.which(tool) is None:
             fatal(f"{tool} is not on PATH")
-    env = {k: env_value(src, k) for k in ("NON_CODE_PATHS", "ROW_BRANCH", "TRUSTED_AUTHORS", "TRUSTED_PR",
+    env = {k: env_value(src, k) for k in ("NON_CODE_PATHS", "REVIEWED_PATHS", "CONFIG_ONLY_EXCLUDE", "ROW_BRANCH", "TRUSTED_AUTHORS", "TRUSTED_PR",
                                           "DEPENDENCY_BOT", "DEPENDENCY_PATHS", "DEPENDENCY_UPDATE",
                                           "DEPENDENCY_BOT_ID", "DEPENDENCY_COMMITTER", "DEPENDENCY_COMMITTER_ID")}
     check(env["DEPENDENCY_BOT"] == BOT and env["DEPENDENCY_BOT_ID"] == str(BOT_ID)
@@ -409,8 +409,9 @@ def section_d(src):
     cenv = dict(env, HEAD_REF="dependabot/go_modules/x-1.2.3")
     for what, files, author, want_deps, want_code in (
             ("dependabot, go.mod and go.sum", DEPS_OK, BOT, "true", "true"),
+            # v5.14.7: a workflow file is never no-code, so code=true; the update is still deps=true.
             ("dependabot, package files and a uses: bump", [f("package.json"), f(".github/workflows/ci.yml", BUMP)],
-             BOT, "true", "false"),
+             BOT, "true", "true"),
             ("dependabot, go.mod and main.go", DEPS_OK + [f("main.go")], BOT, "false", "true"),
             ("a factory App, only go.mod", [f("go.mod")], "o-agent[bot]", "false", "true")):
         routes = [["/pulls/7/files?*&page=1", 200, json.dumps(files)], files_route([])] + commits_routes(ONE) + [

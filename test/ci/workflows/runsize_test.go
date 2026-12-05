@@ -212,11 +212,11 @@ type runExemption struct {
 // runSizeExempt names template steps (file: step name) carried verbatim, each capped at the template size plus 2,000; each must still exceed the limit.
 var runSizeExempt = map[string]runExemption{
 	"code-review.yml: Check the container, the request, the head and any standing verdict": {
-		"code-review-template v5.12.6's step (54,725 characters) plus 2,000", 56725},
+		"code-review-template v5.16.0's step (61,380 characters) plus 2,000", 63380},
 	// The gate step and its folded copy in the review job (v5.13.0) share
 	// the name, so one exemption covers both.
 	"code-review.yml: Require a Codex approval of the head, or a no-review change": {
-		"code-review-template v5.14.5's step (23,392 characters) plus 2,000", 25392},
+		"code-review-template v5.16.0's step (31,656 characters) plus 2,000", 33656},
 }
 
 // stepNameAt returns the name of the step whose key is on line i (0-based):
